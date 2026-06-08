@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Memories Camera</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <style>
+        /* iOS風の滑らかなスクロールとタッチ感 */
+        body {
+            -webkit-tap-highlight-color: transparent;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        /* フィルター用のCSSクラス */
+        .filter-active {
+            filter: sepia(0.3) contrast(1.1) saturate(1.2);
+        }
+        .nav-active {
+            color: #ec4899; /* ピンク */
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900 select-none overflow-hidden h-screen flex flex-col">
+
+    <div id="lock-screen" class="hidden fixed inset-0 bg-white z-50 flex flex-col items-center justify-center">
+        <h2 class="text-2xl font-bold mb-6">パスコードを入力</h2>
+        <div class="flex gap-4 mb-8">
+            <div class="w-4 h-4 rounded-full border-2 border-gray-400"></div>
+            <div class="w-4 h-4 rounded-full border-2 border-gray-400"></div>
+            <div class="w-4 h-4 rounded-full border-2 border-gray-400"></div>
+            <div class="w-4 h-4 rounded-full border-2 border-gray-400"></div>
+        </div>
+        <button onclick="unlockApp()" class="bg-pink-500 text-white px-6 py-2 rounded-full">解除 (デモ)</button>
+    </div>
+
+    <main class="flex-1 overflow-y-auto pb-20 relative">
+        
+        <section id="view-camera" class="h-full flex flex-col bg-black text-white relative">
+            <div class="flex justify-between items-center p-4 z-10 bg-gradient-to-b from-black/50 to-transparent absolute top-0 w-full">
+                <button onclick="toggleFilter()" class="flex items-center gap-1 bg-black/40 px-3 py-1 rounded-full text-sm">
+                    <i data-lucide="sparkles" class="w-4 h-4 text-yellow-400"></i> フィルター: <span id="filter-status">ON</span>
+                </button>
+                <button onclick="switchCamera()" class="p-2 bg-black/40 rounded-full">
+                    <i data-lucide="camera-reverse" class="w-6 h-6"></i>
+                </button>
+            </div>
+
+            <div class="flex-1 flex items-center justify-center bg-zinc-900 overflow-hidden relative">
+                <video id="video-preview" autoplay playsinline muted class="w-full h-full object-cover filter-active"></video>
+                <div id="dual-preview" class="hidden absolute top-16 right-4 w-28 h-40 border-2 border-white rounded-lg overflow-hidden bg-gray-800">
+                    <div class="w-full h-full flex items-center justify-center text-xs text-gray-400">サブカメラ</div>
+                </div>
+            </div>
+
+            <div class="p-6 bg-black flex flex-col gap-4">
+                <div class="flex justify-center gap-6 text-sm text-gray-400">
+                    <span id="mode-photo" class="text-white font-bold border-b-2 border-pink-500 pb-1">写真</span>
+                    <span id="mode-video" class="opacity-50">動画</span>
+                    <button onclick="toggleDualMode()" class="text-xs bg-zinc-800 px-2 py-0.5 rounded" id="dual-btn">前後同時: OFF</button>
+                </div>
+                <div class="flex justify-between items-center px-8">
+                    <div class="w-12 h-12 rounded-full border-2 border-white overflow-hidden bg-zinc-800">
+                        <img id="last-photo-preview" class="w-full h-full object-cover hidden">
+                    </div>
+                    <button onclick="takeSnapshot()" class="w-20 h-20 bg-white rounded-full border-4 border-zinc-400 flex items-center justify-center active:scale-95 transition-transform">
+                        <div class="w-16 h-16 bg-white rounded-full border-2 border-black"></div>
+                    </button>
+                    <div class="w-12 text-center">
+                        </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-album" class="hidden p-4">
+            <h1 class="text-2xl font-bold mb-4 flex items-center gap-2">
+                <i data-lucide="heart" class="text-pink-500 fill-pink-500"></i> 大切な思い出
+            </h1>
+            
+            <div class="flex gap-2 mb-4 bg-gray-200 p-1 rounded-lg text-sm">
+                <button class="flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium">すべて</button>
+                <button class="flex-1 py-1.5 text-center text-gray-600">アルバム</button>
+                <button class="flex-1 py-1.5 text-center text-gray-600">カレンダー</button>
+            </div>
+
+            <div id="photos-grid" class="grid grid-cols-3 gap-2">
+                </div>
+            <div id="empty-state" class="text-center py-20 text-gray-400">
+                <i data-lucide="image" class="w-12 h-12 mx-auto mb-2 opacity-50"></i>
+                <p>まだ思い出がありません。<br>上のカメラで撮影してみましょう！</p>
+            </div>
+        </section>
+
+        <section id="view-map" class="hidden h-full flex flex-col">
+            <div id="map" class="w-full flex-1"></div>
+        </section>
+
+        <section id="view-stats" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6">📊 思い出の統計</h1>
+            <div class="grid grid-cols-2 gap-4 mb-6">
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs">総撮影枚数</p>
+                    <p id="stat-count" class="text-3xl font-bold text-pink-500 mt-1">0枚</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs">動画合計</p>
+                    <p class="text-3xl font-bold text-blue-500 mt-1">0秒</p>
+                </div>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100 mb-4">
+                <h3 class="font-bold text-sm mb-2">📍 最も撮影した場所</h3>
+                <p id="stat-location" class="text-gray-600 text-sm">データがありません</p>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                <h3 class="font-bold text-sm mb-2">📅 月ごとの思い出</h3>
+                <div class="h-24 flex items-end gap-2 pt-4 border-b border-gray-200">
+                    <div class="bg-pink-300 w-full h-8 rounded-t"></div>
+                    <div class="bg-pink-300 w-full h-12 rounded-t"></div>
+                    <div class="bg-pink-500 w-full h-20 rounded-t relative"><span class="absolute -top-5 left-1/2 -translate-x-1/2 text-xs font-bold">今月</span></div>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-settings" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6">⚙️ 設定</h1>
+            <div class="bg-white rounded-xl shadow-xs border border-gray-100 divide-y divide-gray-100">
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm">標準の写真アプリにも保存</p>
+                        <p class="text-xs text-gray-400">撮影時にカメラロールへ複製します</p>
+                    </div>
+                    <input type="checkbox" class="w-5 h-5 accent-pink-500" checked>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm">パスコードロック</p>
+                        <p class="text-xs text-gray-400">起動時にロックを要求する</p>
+                    </div>
+                    <input type="checkbox" onchange="toggleLockSetting(this)" class="w-5 h-5 accent-pink-500">
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm">クラウド暗号化同期</p>
+                        <p class="text-xs text-gray-400">思い出を安全にバックアップ</p>
+                    </div>
+                    <span class="text-xs bg-gray-100 text-gray-500 px-2 py-1 rounded">Beta</span>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <nav class="fixed bottom-0 w-full bg-white/90 backdrop-blur-md border-t border-gray-200 flex justify-around py-2 z-40">
+        <button onclick="switchView('camera')" id="nav-camera" class="flex flex-col items-center gap-0.5 text-xs text-gray-400 nav-active">
+            <i data-lucide="camera" class="w-6 h-6"></i><span>撮る</span>
+        </button>
+        <button onclick="switchView('album')" id="nav-album" class="flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="image" class="w-6 h-6"></i><span>思い出</span>
+        </button>
+        <button onclick="switchView('map')" id="nav-map" class="flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="map-pin" class="w-6 h-6"></i><span>マップ</span>
+        </button>
+        <button onclick="switchView('stats')" id="nav-stats" class="flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="bar-chart-3" class="w-6 h-6"></i><span>統計</span>
+        </button>
+        <button onclick="switchView('settings')" id="nav-settings" class="flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="settings" class="w-6 h-6"></i><span>設定</span>
+        </button>
+    </nav>
+
+    <script>
+        // グローバル変数
+        let db;
+        let localStream;
+        let currentFacingMode = 'environment'; // 初期は外カメラ
+        let isFilterOn = true;
+        let isDualMode = false;
+        let mapInstance = null;
+        let mapMarkers = [];
+
+        // アプリ初期化
+        window.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            initDatabase();
+            startCamera();
+        });
+
+        // 1. IndexedDBの初期化 (大容量データをブラウザ保存するため)
+        function initDatabase() {
+            const request = indexedDB.open('MemoriesAppDB', 1);
+            request.onupgradeneeded = (e) => {
+                db = e.target.result;
+                db.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+            };
+            request.onsuccess = (e) => {
+                db = e.target.result;
+                loadPhotos(); // 保存された写真を読み込み
+            };
+        }
+
+        // 2. カメラ起動処理
+        async function startCamera() {
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+            }
+            const constraints = {
+                video: { facingMode: currentFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: false
+            };
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia(constraints);
+                const videoElement = document.getElementById('video-preview');
+                videoElement.srcObject = localStream;
+            } catch (err) {
+                console.error("カメラの起動に失敗しました:", err);
+                alert("カメラアクセスを許可してください。");
+            }
+        }
+
+        // 内外カメラ切り替え
+        function switchCamera() {
+            currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
+            startCamera();
+        }
+
+        // フィルターON/OFF
+        function toggleFilter() {
+            isFilterOn = !isFilterOn;
+            const video = document.getElementById('video-preview');
+            const status = document.getElementById('filter-status');
+            if (isFilterOn) {
+                video.classList.add('filter-active');
+                status.innerText = 'ON';
+            } else {
+                video.classList.remove('filter-active');
+                status.innerText = 'OFF';
+            }
+        }
+
+        // 前後同時撮影モード(疑似)の切り替え
+        function toggleDualMode() {
+            isDualMode = !isDualMode;
+            const dualPreview = document.getElementById('dual-preview');
+            const btn = document.getElementById('dual-btn');
+            if (isDualMode) {
+                dualPreview.classList.remove('hidden');
+                btn.innerText = "前後同時: ON";
+            } else {
+                dualPreview.classList.add('hidden');
+                btn.innerText = "前後同時: OFF";
+            }
+        }
+
+        // 3. 撮影(スナップショット)と保存
+        function takeSnapshot() {
+            const video = document.getElementById('video-preview');
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+
+            // フィルター状態をキャンバスに適用
+            if (isFilterOn) {
+                ctx.filter = 'sepia(0.3) contrast(1.1) saturate(1.2)';
+            }
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const imageDataUrl = canvas.toDataURL('image/jpeg');
+
+            // 位置情報の取得（許可されている場合）
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition((position) => {
+                    saveToDB(imageDataUrl, position.coords.latitude, position.coords.longitude);
+                }, () => {
+                    saveToDB(imageDataUrl, null, null); // 位置情報なしで保存
+                });
+            } else {
+                saveToDB(imageDataUrl, null, null);
+            }
+
+            // フラッシュ風演出
+            video.style.opacity = 0;
+            setTimeout(() => video.style.opacity = 1, 150);
+        }
+
+        // データをデータベースへ保存
+        function saveToDB(base64Data, lat, lng) {
+            const transaction = db.transaction(['photos'], 'readwrite');
+            const store = transaction.objectStore('photos');
+            
+            const newPhoto = {
+                image: base64Data,
+                timestamp: new Date().toISOString(),
+                lat: lat || 35.6895, // デフォルト東京
+                lng: lng || 139.6917,
+                title: '無題の思い出'
+            };
+
+            store.add(newPhoto);
+            transaction.oncomplete = () => {
+                loadPhotos(); // 一覧更新
+                // 左下のプレビュー更新
+                const previewImg = document.getElementById('last-photo-preview');
+                previewImg.src = base64Data;
+                previewImg.classList.remove('hidden');
+            };
+        }
+
+        // 4. 写真の読み込みと表示
+        function loadPhotos() {
+            if (!db) return;
+            const transaction = db.transaction(['photos'], 'readonly');
+            const store = transaction.objectStore('photos');
+            const getAllRequest = store.getAll();
+
+            getAllRequest.onsuccess = () => {
+                const photos = getAllRequest.result;
+                const grid = document.getElementById('photos-grid');
+                const emptyState = document.getElementById('empty-state');
+                
+                grid.innerHTML = '';
+                
+                // 統計データの更新もここで行う
+                document.getElementById('stat-count').innerText = `${photos.length}枚`;
+                if(photos.length > 0) {
+                    emptyState.classList.add('hidden');
+                    document.getElementById('stat-location').innerText = "現在地周辺";
+                } else {
+                    emptyState.classList.remove('hidden');
+                }
+
+                // 逆順（新しい順）に表示
+                photos.reverse().forEach(photo => {
+                    const imgContainer = document.createElement('div');
+                    imgContainer.className = 'aspect-square bg-gray-200 relative rounded-lg overflow-hidden group';
+                    imgContainer.innerHTML = `
+                        <img src="${photo.image}" class="w-full h-full object-cover">
+                        <div class="absolute bottom-0 left-0 right-0 bg-black/40 p-1 text-[10px] text-white truncate">
+                            ${photo.title}
+                        </div>
+                    `;
+                    grid.appendChild(imgContainer);
+                });
+
+                // マップのピンも更新
+                updateMapMarkers(photos);
+            };
+        }
+
+        // 5. 地図の制御
+        function initMap() {
+            if (mapInstance) return; // 既に初期化されていればスキップ
+            // 初期位置を東京に設定
+            mapInstance = L.map('map').setView([35.6895, 139.6917], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap'
+            }).addTo(mapInstance);
+        }
+
+        function updateMapMarkers(photos) {
+            if (!mapInstance) return;
+            // 既存のマーカーを消去
+            mapMarkers.forEach(marker => mapInstance.removeLayer(marker));
+            mapMarkers = [];
+
+            photos.forEach(photo => {
+                if (photo.lat && photo.lng) {
+                    const customIcon = L.divIcon({
+                        className: 'custom-pin',
+                        html: `<div class="w-10 h-10 border-2 border-white rounded-lg overflow-hidden shadow-md"><img src="${photo.image}" class="w-full h-full object-cover"></div>`,
+                        iconSize: [40, 40]
+                    });
+                    const marker = L.marker([photo.lat, photo.lng], { icon: customIcon }).addTo(mapInstance);
+                    mapMarkers.push(marker);
+                }
+            });
+        }
+
+        // 6. 画面切り替え(SPA)
+        function switchView(viewName) {
+            const views = ['camera', 'album', 'map', 'stats', 'settings'];
+            views.forEach(v => {
+                document.getElementById(`view-${v}`).classList.add('hidden');
+                document.getElementById(`nav-${v}`).classList.remove('nav-active');
+            });
+
+            document.getElementById(`view-${viewName}`).classList.remove('hidden');
+            document.getElementById(`nav-${viewName}`).classList.add('nav-active');
+
+            // 特殊な画面初期化
+            if (viewName === 'map') {
+                setTimeout(() => {
+                    initMap();
+                    mapInstance.invalidateSize(); // 地図の表示崩れ防止
+                    loadPhotos();
+                }, 200);
+            } else if (viewName === 'camera') {
+                startCamera();
+            } else {
+                // カメラ停止してバッテリー節約
+                if (localStream) {
+                    localStream.getTracks().forEach(track => track.stop());
+                }
+            }
+        }
+
+        // パスコードのモック処理
+        function toggleLockSetting(checkbox) {
+            if(checkbox.checked) {
+                alert("パスコードロックを有効にしました（次回デモ起動時に表示）");
+            }
+        }
+        function unlockApp() {
+            document.getElementById('lock-screen').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
